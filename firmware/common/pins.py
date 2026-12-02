@@ -12,7 +12,7 @@ WDT_TIMEOUT_MS = 8000  # Watchdog del RP2040 (máx. ~8.3 s)
 # - Audio/alarma/canciones: PWM -> filtro RC -> PAM8403 -> parlante 8 Ohm (RF04, RF11, RF12)
 # - Botón táctil TTP223 de Modo Atención (RF05) y LED RGB de estado (IU-03)
 CENTRAL_PINS = {
-    "ENV_SENSOR": "AHT20",   # TODO-HW: "AHT20" o "DHT22" según el sensor entregado
+    "ENV_SENSOR": "DHT22",   # TODO-HW: "AHT20" o "DHT22" según el sensor entregado
     "I2C_ID": 0,
     "I2C_SDA": 4,            # GP4 - TODO-HW: verificar pull-ups 4.7k a 3.3 V
     "I2C_SCL": 5,            # GP5
