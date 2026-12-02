@@ -31,11 +31,13 @@ export default function App() {
     supabaseConfigured,
     isLoggingInLocal,
     isAuthenticatingEmail,
+    isAuthenticatingGoogle,
     handleSelectProfile,
     refreshAccountContext,
     handleLocalLogin,
     handleEmailLogin,
     handleEmailSignUp,
+    handleGoogleLogin,
     handleSignOut,
   } = useAuthSession({ onError: setErrorBanner });
 
@@ -85,6 +87,8 @@ export default function App() {
           <LoginLandingView
             supabaseConfigured={supabaseConfigured}
             isAuthenticatingEmail={isAuthenticatingEmail}
+            isAuthenticatingGoogle={isAuthenticatingGoogle}
+            onGoogleLogin={handleGoogleLogin}
             onEmailLogin={handleEmailLogin}
             onEmailSignUp={handleEmailSignUp}
             localLoginEnabled={localLoginEnabled}
@@ -213,7 +217,9 @@ export default function App() {
             accessToken={accessToken}
             supabaseConfigured={supabaseConfigured}
             isAuthenticatingEmail={isAuthenticatingEmail}
+            isAuthenticatingGoogle={isAuthenticatingGoogle}
             onAccepted={(ctx) => setAccount(ctx)}
+            onGoogleLogin={handleGoogleLogin}
             onEmailLogin={handleEmailLogin}
             onEmailSignUp={handleEmailSignUp}
           />

@@ -3,12 +3,15 @@ import { useParams, useNavigate } from "react-router-dom";
 import { UserPlus, AlertCircle, CheckCircle2 } from "lucide-react";
 import { accountApi, ApiError, type AccountContextResponse } from "../lib/api";
 import { EmailPasswordAuthForm } from "../components/auth/EmailPasswordAuthForm";
+import { GoogleSignInButton } from "../components/auth/GoogleSignInButton";
 
 interface AcceptInvitationPageProps {
   accessToken: string | null;
   supabaseConfigured?: boolean;
   isAuthenticatingEmail?: boolean;
+  isAuthenticatingGoogle?: boolean;
   onAccepted: (context: AccountContextResponse) => void;
+  onGoogleLogin?: () => Promise<void>;
   onEmailLogin: (email: string, password: string) => Promise<void>;
   onEmailSignUp: (
     email: string,
@@ -20,7 +23,9 @@ export function AcceptInvitationPage({
   accessToken,
   supabaseConfigured = false,
   isAuthenticatingEmail = false,
+  isAuthenticatingGoogle = false,
   onAccepted,
+  onGoogleLogin,
   onEmailLogin,
   onEmailSignUp,
 }: AcceptInvitationPageProps) {
@@ -95,8 +100,15 @@ export function AcceptInvitationPage({
         ) : !accessToken ? (
           <div className="space-y-3">
             <p className="text-sm text-slate-600">
-              Inicia sesión o crea tu cuenta con correo en Supabase para aceptar la invitación familiar.
+              Inicia sesión con Google o con tu correo en Supabase para aceptar la invitación familiar.
             </p>
+            {onGoogleLogin && (
+              <GoogleSignInButton
+                supabaseConfigured={supabaseConfigured}
+                isSubmitting={isAuthenticatingGoogle}
+                onClick={onGoogleLogin}
+              />
+            )}
             <EmailPasswordAuthForm
               supabaseConfigured={supabaseConfigured}
               isSubmitting={isAuthenticatingEmail}

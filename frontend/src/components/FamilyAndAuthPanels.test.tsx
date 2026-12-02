@@ -163,7 +163,8 @@ describe("AcceptInvitationPage Component", () => {
     vi.clearAllMocks();
   });
 
-  it("prompts email/password login without Google option when user arrives without active session", async () => {
+  it("prompts Google OAuth and email/password login when user arrives without active session", async () => {
+    const googleLoginSpy = vi.fn().mockResolvedValue(undefined);
     const emailLoginSpy = vi.fn().mockResolvedValue(undefined);
     render(
       <MemoryRouter initialEntries={["/invitacion/tok-123"]}>
@@ -175,6 +176,7 @@ describe("AcceptInvitationPage Component", () => {
                 accessToken={null}
                 supabaseConfigured={true}
                 onAccepted={vi.fn()}
+                onGoogleLogin={googleLoginSpy}
                 onEmailLogin={emailLoginSpy}
                 onEmailSignUp={vi.fn().mockResolvedValue({ needsEmailConfirmation: false, message: "" })}
               />
@@ -184,7 +186,11 @@ describe("AcceptInvitationPage Component", () => {
       </MemoryRouter>
     );
 
-    expect(screen.queryByText(/Google/i)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Continuar con Google/i }));
+    await waitFor(() => {
+      expect(googleLoginSpy).toHaveBeenCalledTimes(1);
+    });
+
     fireEvent.change(screen.getByLabelText(/Correo electrónico/i), { target: { value: "rosa@cuna.local" } });
     fireEvent.change(screen.getByLabelText(/Clave de cuenta/i), { target: { value: "clave123" } });
     fireEvent.click(screen.getByRole("button", { name: /Iniciar sesión con correo/i }));
@@ -240,19 +246,21 @@ describe("LoginLandingView & DemoSimulatorCard Components", () => {
     vi.clearAllMocks();
   });
 
-  it("submits local presentation login credentials (Padre / 123) and hides Google button", async () => {
+  it("submits local presentation login credentials (Padre / 123) and disables Google button when Supabase is not configured", async () => {
     const localLoginSpy = vi.fn().mockResolvedValue(undefined);
+    const googleLoginSpy = vi.fn().mockResolvedValue(undefined);
     render(
       <LoginLandingView
         supabaseConfigured={false}
         localLoginEnabled={true}
         onLocalLogin={localLoginSpy}
+        onGoogleLogin={googleLoginSpy}
         onEmailLogin={vi.fn()}
         onEmailSignUp={vi.fn().mockResolvedValue({ needsEmailConfirmation: false, message: "" })}
       />
     );
 
-    expect(screen.queryByText(/Google/i)).toBeNull();
+    expect(screen.getByRole("button", { name: /Continuar con Google/i })).toBeDisabled();
     const userInput = screen.getByLabelText(/Usuario/i);
     const passInput = screen.getByLabelText("Contraseña");
     expect(userInput).toHaveValue("Padre");
@@ -262,6 +270,28 @@ describe("LoginLandingView & DemoSimulatorCard Components", () => {
 
     await waitFor(() => {
       expect(localLoginSpy).toHaveBeenCalledWith("Padre", "123");
+    });
+  });
+
+  it("triggers Google OAuth sign-in alongside email auth when Supabase is configured", async () => {
+    const googleLoginSpy = vi.fn().mockResolvedValue(undefined);
+    render(
+      <LoginLandingView
+        supabaseConfigured={true}
+        localLoginEnabled={true}
+        onLocalLogin={vi.fn()}
+        onGoogleLogin={googleLoginSpy}
+        onEmailLogin={vi.fn()}
+        onEmailSignUp={vi.fn().mockResolvedValue({ needsEmailConfirmation: false, message: "" })}
+      />
+    );
+
+    const googleButton = screen.getByRole("button", { name: /Continuar con Google/i });
+    expect(googleButton).toBeEnabled();
+    fireEvent.click(googleButton);
+
+    await waitFor(() => {
+      expect(googleLoginSpy).toHaveBeenCalledTimes(1);
     });
   });
 
