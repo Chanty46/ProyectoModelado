@@ -1,10 +1,13 @@
 import { useState, type FormEvent } from "react";
 import { Activity, KeyRound, MessageSquare, Milk, ShieldAlert, ShieldCheck, Sparkles } from "lucide-react";
 import { EmailPasswordAuthForm } from "./EmailPasswordAuthForm";
+import { GoogleSignInButton } from "./GoogleSignInButton";
 
 interface LoginLandingViewProps {
   supabaseConfigured?: boolean;
   isAuthenticatingEmail?: boolean;
+  isAuthenticatingGoogle?: boolean;
+  onGoogleLogin?: () => Promise<void>;
   onEmailLogin: (email: string, password: string) => Promise<void>;
   onEmailSignUp: (
     email: string,
@@ -40,11 +43,13 @@ const HIGHLIGHTS = [
 
 /**
  * Pantalla de bienvenida e inicio de sesión familiar vía acceso local de pruebas
- * y Supabase Auth con correo y contraseña (RF01).
+ * y Supabase Auth con Google OAuth o correo y contraseña (RF01).
  */
 export function LoginLandingView({
   supabaseConfigured = false,
   isAuthenticatingEmail = false,
+  isAuthenticatingGoogle = false,
+  onGoogleLogin,
   onEmailLogin,
   onEmailSignUp,
   localLoginEnabled = false,
@@ -106,10 +111,18 @@ export function LoginLandingView({
           </h2>
           <p className="text-xs leading-relaxed text-slate-600">
             {localLoginEnabled
-              ? "Usa la cuenta rápida de pruebas (Padre / 123) o inicia sesión con tu correo de Supabase."
-              : "Accede con tu correo y contraseña de Supabase para gestionar tu cuna inteligente."}
+              ? "Usa la cuenta rápida de pruebas (Padre / 123) o inicia sesión con Google o tu correo de Supabase."
+              : "Accede con tu cuenta de Google o correo y contraseña de Supabase para gestionar tu cuna inteligente."}
           </p>
         </div>
+
+        {onGoogleLogin && (
+          <GoogleSignInButton
+            supabaseConfigured={supabaseConfigured}
+            isSubmitting={isAuthenticatingGoogle}
+            onClick={onGoogleLogin}
+          />
+        )}
 
         {localLoginEnabled && onLocalLogin && (
           <form onSubmit={(e) => void handleSubmitLocal(e)} className="space-y-3 rounded-xl border border-teal-100 bg-teal-50/40 p-3.5 text-left">

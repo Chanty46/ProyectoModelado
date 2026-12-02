@@ -1,6 +1,6 @@
 # ESTADO_SESION — traspaso para continuar en otra sesión (nube u otro equipo)
 
-Última actualización: 2026-11-27. Léelo después de `AGENTS.md` y antes de tocar código.
+Última actualización: 2026-12-02. Léelo después de `AGENTS.md` y antes de tocar código.
 Si algo aquí contradice a `docs/PROJECT_CONTEXT.md`, manda `PROJECT_CONTEXT.md`.
 
 ## 1. Cómo trabajar con el usuario
@@ -12,8 +12,9 @@ Si algo aquí contradice a `docs/PROJECT_CONTEXT.md`, manda `PROJECT_CONTEXT.md`
 - Nunca pedir que pegue secretos en el chat; si hace falta una clave, que la ponga él en el archivo local.
 
 ## 2. Estado de GitHub (`Chanty46/ProyectoModelado`)
-- **`main` (integrando PR #18 desde `feat/supabase-realtime-y-claves`)** incluye:
-  - PRs `#12` a `#17` (simulacro de demo, mensajes claros del bot de Telegram, reorganización modular, pruebas UI, lanzador `run.py`, `scripts/setup_local.py`, autenticación correo/contraseña y control del móvil por Supabase Realtime).
+- **`main` (definitivo con PR #18 y PR #19)** incluye:
+  - **PR #19 (`feat/google-oauth-login`):** botón **Continuar con Google** (`GoogleSignInButton.tsx`, `useAuthSession.ts`) habilitado en `LoginLandingView` y `AcceptInvitationPage` vía `supabase.auth.signInWithOAuth({ provider: "google" })`, conservando intactos el acceso local `Padre` / `123` y el acceso por correo y contraseña.
+  - PRs `#12` a `#18` (simulacro de demo, mensajes claros del bot de Telegram, reorganización modular, pruebas UI, lanzador `run.py`, `scripts/setup_local.py`, control del móvil por Supabase Realtime, migración definitiva `20261125120000` ya aplicada en vivo y compatibilidad `sb_secret_...`).
   - `supabase/migrations/20261125120000_cunas_credenciales_y_realtime_seguro.sql` — **Migración definitiva idempotente para pegar y ejecutar en el SQL Editor de `rjklzbarjuaxdhryklzw`**: crea `public.cunas_credenciales` (RLS forzado, 0 permisos a `anon`/`authenticated`, fuera de Realtime), migra sin pérdida el token de 32 caracteres de `"Cuna Principal"` (`token_expira_en = NULL`), limpia `public.cunas.token_dispositivo = NULL`, restaura `GRANT SELECT ON public.cunas TO authenticated` para Realtime, restringe `GRANT UPDATE (...) ON public.cunas`, valida `duracion_min` con regex en RF33, elimina la política permisiva `invitaciones_update_backend` (`USING (true)`), borra la función huérfana `puente_movil_web()`, revoca `EXECUTE` en funciones trigger, aplica privilegios mínimos a todas las tablas y optimiza las 4 políticas con `(SELECT auth.uid())`.
   - Compatibilidad con claves modernas de Supabase (`sb_secret_...` / `sb_publishable_...`) y JWT clásicos (`eyJ...`): `PostgrestClientHelper.cs`, `LocalDemoAuthService.cs`, `scripts/setup_local.py`, `scripts/provision_demo_devices.py` y `firmware/movil_supabase/main.py` envían `Authorization: Bearer` solo para JWT clásicos y únicamente `apikey` para claves `sb_...`.
 - **Rama `feat/movil-comandos-realtime` (integrada en `main` vía PR #17 `062bdd6`)**: control del móvil colgante con la Pico real y vigencias ampliadas:
