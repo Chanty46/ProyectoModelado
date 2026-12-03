@@ -109,6 +109,13 @@ public sealed class PostgrestFamilyAccountRepository : IFamilyAccountRepository
         return deleted.Count > 0;
     }
 
+    /// <inheritdoc />
+    public async Task<bool> DeleteFamilyAsync(Guid familyId, CancellationToken ct)
+    {
+        var deleted = await _client.DeleteAndReadListAsync<FamilyDto>($"familias?id=eq.{familyId}", ct);
+        return deleted.Count > 0;
+    }
+
     #endregion
 
     #region Perfiles de cuidador (RF23)
@@ -256,16 +263,19 @@ public sealed class PostgrestFamilyAccountRepository : IFamilyAccountRepository
         CancellationToken ct)
     {
         var now = DateTimeOffset.UtcNow;
+
+        // 1) Marcar la invitación como usada (un solo uso). `usada_por` todavía NO se puede llenar:
+        //    es FK a public.usuarios y el invitado aún no tiene fila ahí (antes daba error 500).
         await _client.PatchAsync(
             $"invitaciones?id=eq.{invitationId}&usada=is.false",
             new
             {
                 usada = true,
-                usada_por = userId,
                 usada_en = now
             },
             ct);
 
+        // 2) Crear la membresía del invitado como Usuario Secundario.
         var created = await _client.PostAndReadSingleAsync<object, UserMembershipDto>(
             "usuarios",
             new
@@ -275,6 +285,12 @@ public sealed class PostgrestFamilyAccountRepository : IFamilyAccountRepository
                 rol = UserRoles.Secundario,
                 email
             },
+            ct);
+
+        // 3) Ahora sí registrar quién la usó.
+        await _client.PatchAsync(
+            $"invitaciones?id=eq.{invitationId}",
+            new { usada_por = userId },
             ct);
 
         await TryCreateOptionalInitialProfileAsync(familyId, profileName, avatar, ct);

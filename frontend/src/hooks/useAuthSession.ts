@@ -51,7 +51,7 @@ interface UseAuthSessionOptions {
 
 /**
  * Hook de sesión autenticada y contexto familiar en tiempo real (RF01, RF22, RF23).
- * Soporta Supabase Auth (Google OAuth, correo y contraseña + Realtime) y el modo local
+ * Soporta tanto Supabase Auth (correo y contraseña + Realtime) como el modo local
  * temporal de pruebas y presentación preliminar.
  */
 function formatSupabaseAuthError(message: string): string {
@@ -68,9 +68,6 @@ function formatSupabaseAuthError(message: string): string {
   if (normalized.includes("password should be at least")) {
     return "La contraseña de Supabase debe tener al menos 6 caracteres.";
   }
-  if (normalized.includes("provider is not enabled") || normalized.includes("unsupported provider")) {
-    return "El proveedor Google no está habilitado en Supabase Auth → Providers → Google.";
-  }
   return message;
 }
 
@@ -83,7 +80,6 @@ export function useAuthSession({ onError }: UseAuthSessionOptions) {
   const [supabaseConfigured, setSupabaseConfigured] = useState<boolean>(Boolean(supabase));
   const [isLoggingInLocal, setIsLoggingInLocal] = useState<boolean>(false);
   const [isAuthenticatingEmail, setIsAuthenticatingEmail] = useState<boolean>(false);
-  const [isAuthenticatingGoogle, setIsAuthenticatingGoogle] = useState<boolean>(false);
 
   const clearLocalSessionState = useCallback(() => {
     setAccessToken(null);
@@ -165,9 +161,6 @@ export function useAuthSession({ onError }: UseAuthSessionOptions) {
     }
 
     supabase.auth.getSession().then(({ data }) => {
-      if (data.session?.access_token) {
-        writeSavedLocalToken(null);
-      }
       const token = data.session?.access_token ?? savedLocalToken ?? null;
       setAccessToken(token);
       if (token) {
@@ -300,6 +293,8 @@ export function useAuthSession({ onError }: UseAuthSessionOptions) {
         const { data, error } = await supabase.auth.signUp({
           email: email.trim(),
           password,
+          // Volver a la misma página (p. ej. /invitacion/<token>) tras confirmar el correo.
+          options: { emailRedirectTo: window.location.href },
         });
         if (error) {
           const friendly = formatSupabaseAuthError(error.message);
@@ -330,35 +325,6 @@ export function useAuthSession({ onError }: UseAuthSessionOptions) {
     [onError, refreshAccountContext]
   );
 
-  const handleGoogleLogin = useCallback(async () => {
-    if (!supabase) {
-      onError(
-        "El inicio de sesión con Google requiere configurar VITE_SUPABASE_URL y VITE_SUPABASE_PUBLISHABLE_KEY en frontend/.env."
-      );
-      return;
-    }
-
-    onError(null);
-    setIsAuthenticatingGoogle(true);
-    try {
-      const redirectTo = window.location.pathname.startsWith("/invitacion/")
-        ? `${window.location.origin}${window.location.pathname}`
-        : window.location.origin;
-
-      const { error } = await supabase.auth.signInWithOAuth({
-        provider: "google",
-        options: {
-          redirectTo,
-        },
-      });
-      if (error) {
-        onError(formatSupabaseAuthError(error.message));
-      }
-    } finally {
-      setIsAuthenticatingGoogle(false);
-    }
-  }, [onError]);
-
   const handleSignOut = useCallback(async () => {
     if (supabase) {
       await supabase.auth.signOut();
@@ -377,13 +343,11 @@ export function useAuthSession({ onError }: UseAuthSessionOptions) {
     supabaseConfigured,
     isLoggingInLocal,
     isAuthenticatingEmail,
-    isAuthenticatingGoogle,
     handleSelectProfile,
     refreshAccountContext,
     handleLocalLogin,
     handleEmailLogin,
     handleEmailSignUp,
-    handleGoogleLogin,
     handleSignOut,
   };
 }

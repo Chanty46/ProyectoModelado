@@ -1,17 +1,15 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { UserPlus, AlertCircle, CheckCircle2 } from "lucide-react";
 import { accountApi, ApiError, type AccountContextResponse } from "../lib/api";
 import { EmailPasswordAuthForm } from "../components/auth/EmailPasswordAuthForm";
-import { GoogleSignInButton } from "../components/auth/GoogleSignInButton";
+import { clearPendingInvitation, savePendingInvitation } from "../lib/pendingInvitation";
 
 interface AcceptInvitationPageProps {
   accessToken: string | null;
   supabaseConfigured?: boolean;
   isAuthenticatingEmail?: boolean;
-  isAuthenticatingGoogle?: boolean;
   onAccepted: (context: AccountContextResponse) => void;
-  onGoogleLogin?: () => Promise<void>;
   onEmailLogin: (email: string, password: string) => Promise<void>;
   onEmailSignUp: (
     email: string,
@@ -23,9 +21,7 @@ export function AcceptInvitationPage({
   accessToken,
   supabaseConfigured = false,
   isAuthenticatingEmail = false,
-  isAuthenticatingGoogle = false,
   onAccepted,
-  onGoogleLogin,
   onEmailLogin,
   onEmailSignUp,
 }: AcceptInvitationPageProps) {
@@ -36,6 +32,13 @@ export function AcceptInvitationPage({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [accepted, setAccepted] = useState(false);
+
+  // Guardar el token por si el invitado debe registrarse o confirmar su correo primero.
+  useEffect(() => {
+    if (token) {
+      savePendingInvitation(token);
+    }
+  }, [token]);
 
   async function handleAccept(e: FormEvent) {
     e.preventDefault();
@@ -52,10 +55,16 @@ export function AcceptInvitationPage({
         avatar,
       });
       setAccepted(true);
+      clearPendingInvitation();
       onAccepted(context);
       setTimeout(() => navigate("/"), 1000);
     } catch (err) {
-      if (err instanceof ApiError) {
+      if (err instanceof ApiError && err.status === 409) {
+        setError(
+          "Esta cuenta ya pertenece a una familia, por eso no puede aceptar la invitación. " +
+            "Abre el enlace en una ventana privada (o cierra sesión) e ingresa con la cuenta de la persona invitada."
+        );
+      } else if (err instanceof ApiError) {
         setError(err.message);
       } else {
         setError("No se pudo procesar la invitación.");
@@ -100,15 +109,8 @@ export function AcceptInvitationPage({
         ) : !accessToken ? (
           <div className="space-y-3">
             <p className="text-sm text-slate-600">
-              Inicia sesión con Google o con tu correo en Supabase para aceptar la invitación familiar.
+              Inicia sesión o crea tu cuenta con correo en Supabase para aceptar la invitación familiar.
             </p>
-            {onGoogleLogin && (
-              <GoogleSignInButton
-                supabaseConfigured={supabaseConfigured}
-                isSubmitting={isAuthenticatingGoogle}
-                onClick={onGoogleLogin}
-              />
-            )}
             <EmailPasswordAuthForm
               supabaseConfigured={supabaseConfigured}
               isSubmitting={isAuthenticatingEmail}

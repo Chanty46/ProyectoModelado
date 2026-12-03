@@ -47,6 +47,19 @@ public static class CribLiveControlEndpoints
                 (identity, ip) => service.SetCribLightAsync(identity, cunaId, request, ip, ct),
                 ct));
 
+        group.MapPost("/scale", (
+            Guid cunaId,
+            HttpContext http,
+            ScaleCommandRequest request,
+            IJwtTokenValidator jwtValidator,
+            CribLiveControlService service,
+            CancellationToken ct) =>
+            EndpointHelpers.ExecuteServiceAsync(
+                http,
+                jwtValidator,
+                (identity, ip) => service.SendScaleCommandAsync(identity, cunaId, request, ip, ct),
+                ct));
+
         group.MapGet("/thresholds", (
             Guid cunaId,
             HttpContext http,

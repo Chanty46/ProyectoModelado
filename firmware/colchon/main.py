@@ -12,11 +12,20 @@ Telemetría por minuto: `mass_kg`, `movement_idx`.
 """
 
 from common.device_runtime import DeviceNode, run
-from common.hal import IS_MICROPYTHON, Hx711LoadCellAdapter, ticks_diff, ticks_ms
+from common.hal import (
+    IS_MICROPYTHON,
+    Hx711LoadCellAdapter,
+    handle_scale_command,
+    load_scale_calibration,
+    ticks_diff,
+    ticks_ms,
+)
 from common.pins import COLCHON_PINS
 
 SAMPLE_INTERVAL_MS = 200  # 5 Hz
+TELEMETRY_INTERVAL_MS = 5000  # Maqueta: cada 5 s para que la web no se vea atrasada (antes 60 s)
 SLIDING_WINDOW_SAMPLES = 150  # 30 s a 5 Hz
+CALIBRATION_FILE = "calib_colchon.json"  # tara/factor guardados desde la web (tienen prioridad sobre pins.py)
 
 
 class ColchonNode(DeviceNode):
@@ -27,8 +36,10 @@ class ColchonNode(DeviceNode):
         DeviceNode.__init__(self, buffer, clock)
         self.mass_scale = float(mass_scale)
         self.load_cell = Hx711LoadCellAdapter(
-            COLCHON_PINS["HX711_DT"], COLCHON_PINS["HX711_SCK"]
+            COLCHON_PINS["HX711_DT"], COLCHON_PINS["HX711_SCK"],
+            COLCHON_PINS.get("HX711_OFFSET", 0), COLCHON_PINS.get("HX711_COUNTS_PER_KG", 420000.0),
         )
+        load_scale_calibration(self.load_cell, CALIBRATION_FILE)
 
         # Configuración dinámica
         self.noise_floor = 0.005
@@ -38,6 +49,7 @@ class ColchonNode(DeviceNode):
 
         # Estado de masa y retiro
         self._prev_mass = None
+        self._median_buf = []  # filtro de ruido (mediana de 3)
         self._recent_1s = []  # últimas 5 muestras (1 s)
         self._was_present = False
 
@@ -73,6 +85,12 @@ class ColchonNode(DeviceNode):
         if cmd == "thresholds_set":
             self.apply_config(params)
             return True, None
+        result = handle_scale_command(self.load_cell, cmd, params, CALIBRATION_FILE)
+        if result is not None:
+            # Tras tarar/calibrar, reiniciar filtros para no comparar con lecturas viejas
+            self._median_buf = []
+            self._prev_mass = None
+            return result
         return False, "unknown_cmd"
 
     def tick(self, now_ms=None):
@@ -80,10 +98,14 @@ class ColchonNode(DeviceNode):
         if self._minute_start_ms is None:
             self._minute_start_ms = now_ms
 
-        mass = self.load_cell.read_kg()
-        if mass is None:
+        raw_mass = self.load_cell.read_kg()
+        if raw_mass is None:
             return
-        mass = round(mass, 4)
+        # Mediana móvil de las últimas 3 lecturas (0.6 s): quita saltos de ruido del HX711
+        self._median_buf.append(raw_mass)
+        if len(self._median_buf) > 3:
+            self._median_buf.pop(0)
+        mass = round(sorted(self._median_buf)[len(self._median_buf) // 2], 4)
 
         self._recent_1s.append(mass)
         if len(self._recent_1s) > 5:
@@ -91,9 +113,12 @@ class ColchonNode(DeviceNode):
 
         self._minute_masses.append(mass)
 
-        # 1. Detección de retiro súbito en <= 1.0 s (RF04 / D14)
+        # 1. Detección de retiro en <= 1.0 s (RF04 / D14).
+        #    "Presente" se arma con masa >= 2.5 x escala; el retiro se avisa en cuanto la masa
+        #    (ya filtrada con mediana) baja de 1.0 x escala, aunque se levante despacio:
+        #    antes se exigía que la caída completa ocurriera en 1 s y un retiro lento nunca alarmaba.
         max_1s = max(self._recent_1s)
-        if self._was_present and max_1s >= self.removal_threshold and mass < self.presence_threshold:
+        if self._was_present and mass < self.presence_threshold:
             self._was_present = False
             self.emit_event("removal", prev_kg=round(max_1s, 3), curr_kg=round(mass, 3))
         elif not self._was_present and mass >= self.removal_threshold:
@@ -124,11 +149,13 @@ class ColchonNode(DeviceNode):
             self._high_sustained_samples = 0
             self._high_alerted = False
 
-        # 4. Telemetría agregada cada 60 s
-        if ticks_diff(now_ms, self._minute_start_ms) >= 60000:
+        # 4. Telemetría agregada cada TELEMETRY_INTERVAL_MS (5 s en la maqueta).
+        #    movement_idx se sigue reportando en kg/min: se escala lo acumulado en el intervalo.
+        elapsed_ms = ticks_diff(now_ms, self._minute_start_ms)
+        if elapsed_ms >= TELEMETRY_INTERVAL_MS:
             self._minute_start_ms = now_ms
             avg_m = round(sum(self._minute_masses) / len(self._minute_masses), 3) if self._minute_masses else mass
-            mov_idx = round(self._minute_movement_accum, 3)
+            mov_idx = round(self._minute_movement_accum * 60000.0 / elapsed_ms, 3)
             self.emit_telemetry({"mass_kg": avg_m, "movement_idx": mov_idx})
             self._minute_masses = []
             self._minute_movement_accum = 0.0

@@ -92,6 +92,15 @@ public sealed record ClaimDeviceResponse(
 
 public sealed record RenameCribRequest(string Nombre);
 
+public sealed record LeaveFamilyRequest(string TextoConfirmacion);
+
+/// <summary>Resultado de desvincular un dispositivo: código de reclamo nuevo (se muestra una sola vez).</summary>
+public sealed record UnlinkDeviceResponse(
+    string DeviceId,
+    string Tipo,
+    string NuevoCodigoReclamo,
+    DateTimeOffset CodigoExpiraEn);
+
 public sealed record UnlinkCribRequest(bool ConfirmacionExplicita, string TextoConfirmacion);
 
 public sealed record UpsertBabyRequest(
@@ -157,6 +166,16 @@ public sealed record CaregiverAuditLogEntry(
 public sealed record SetCribModeRequest(
     string Modo,
     Guid? PerfilId = null);
+
+/// <summary>
+/// Tara o calibración de la celda de carga (colchón o biberón) desde la web.
+/// <c>Dispositivo</c>: "colchon" | "biberon"; <c>Accion</c>: "tarar" | "calibrar";
+/// <c>PesoConocidoG</c>: gramos del objeto apoyado (solo para calibrar, 1–20000).
+/// </summary>
+public sealed record ScaleCommandRequest(
+    string Dispositivo,
+    string Accion,
+    double? PesoConocidoG = null);
 
 public sealed record SetCribLightRequest(
     bool Encendida,

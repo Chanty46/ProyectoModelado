@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Baby, Edit3, PlusCircle } from "lucide-react";
+import { Baby, Edit3, PlusCircle, Trash2 } from "lucide-react";
 import {
   accountApi,
   ApiError,
@@ -35,6 +35,8 @@ export function BabyProfilePanel({
   const [babyMedicalNotes, setBabyMedicalNotes] = useState("");
   const [babyCunaId, setBabyCunaId] = useState<string>("");
   const [isSavingBaby, setIsSavingBaby] = useState(false);
+  const [deletingBabyId, setDeletingBabyId] = useState<string | null>(null);
+  const [isDeletingBaby, setIsDeletingBaby] = useState(false);
 
   useEffect(() => {
     if (cribs.length > 0) {
@@ -72,11 +74,28 @@ export function BabyProfilePanel({
       setBabyMedicalNotes("");
       await onSaved();
     } catch (err) {
-      if (err instanceof ApiError) {
-        onError(err.message);
-      }
+      onError(err instanceof ApiError ? err.message : "No se pudo conectar con el servidor.");
     } finally {
       setIsSavingBaby(false);
+    }
+  }
+
+  async function handleDeleteBaby(babyId: string) {
+    onError(null);
+    setIsDeletingBaby(true);
+    try {
+      await accountApi.deleteBaby(accessToken, babyId);
+      if (editingBabyId === babyId) {
+        setEditingBabyId(null);
+        setBabyName("");
+        setBabyMedicalNotes("");
+      }
+      setDeletingBabyId(null);
+      await onSaved();
+    } catch (err) {
+      onError(err instanceof ApiError ? err.message : "No se pudo conectar con el servidor.");
+    } finally {
+      setIsDeletingBaby(false);
     }
   }
 
@@ -118,14 +137,50 @@ export function BabyProfilePanel({
                   )}
                 </div>
                 {isPrincipal && (
-                  <button
-                    type="button"
-                    onClick={() => startEditBaby(b)}
-                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-teal-700 hover:bg-teal-50"
-                  >
-                    <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
-                    Editar
-                  </button>
+                  deletingBabyId === b.id ? (
+                    <div className="flex flex-col items-end gap-1">
+                      <p className="text-[11px] text-red-700 text-right max-w-[14rem]">
+                        ¿Eliminar a {b.nombre}? También se borran sus tomas y sesiones de sueño.
+                      </p>
+                      <div className="flex gap-1">
+                        <button
+                          type="button"
+                          disabled={isDeletingBaby}
+                          onClick={() => void handleDeleteBaby(b.id)}
+                          className="rounded-md bg-red-600 px-2 py-1 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
+                        >
+                          {isDeletingBaby ? "Eliminando..." : "Sí, eliminar"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isDeletingBaby}
+                          onClick={() => setDeletingBabyId(null)}
+                          className="rounded-md px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100"
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex gap-1">
+                      <button
+                        type="button"
+                        onClick={() => startEditBaby(b)}
+                        className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-teal-700 hover:bg-teal-50"
+                      >
+                        <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
+                        Editar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeletingBabyId(b.id)}
+                        className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-red-700 hover:bg-red-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        Eliminar
+                      </button>
+                    </div>
+                  )
                 )}
               </li>
             );

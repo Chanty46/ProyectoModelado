@@ -19,7 +19,7 @@ from common.pins import CENTRAL_PINS
 ENV_SUSTAIN_MS = 10000
 TOUCH_DEBOUNCE_MS = 300
 # TODO-HW: ajustar con sonómetro + potenciómetro del PAM8403 para no superar 65 dBA (RNF08)
-MAX_TONE_DUTY = 16384
+MAX_TONE_DUTY = 32768  # 50 %: volumen máximo útil (100 % sería una línea plana, sin sonido)
 ALARM_TONES = ((880, 400), (660, 400))
 MODE_COLORS = {"monitoreo": "green", "atencion": "yellow", "alarma": "red"}
 RGB_MAP = {
@@ -36,49 +36,105 @@ MAX_AUDIO_CHUNK_BYTES = 1280
 class IntercomAudioPlayer:
     """
     Reproduce PCM u8 escribiendo cada muestra en el duty del PWM desde un temporizador.
+    Mejoras de la maqueta para que la voz suene más limpia:
+    - Espera ~200 ms de audio antes de empezar (absorbe los saltos de la red).
+    - Si se acaba el audio entre bloques, mantiene el PWM a la mitad (silencio) en vez de
+      apagarlo, para no producir "clics"; solo se detiene tras 0.6 s sin datos.
+    - Compacta la cola para que no crezca durante una conversación larga.
+    - En la interrupción usa el PWM de MicroPython directamente (más rápido).
     TODO-HW: verificar en la Pico que el callback a 8 kHz no pierda muestras.
     """
 
+    PREBUFFER_SAMPLES = 1600      # 200 ms a 8 kHz
+    START_AFTER_MS = 250          # bloques cortos (tono de prueba) arrancan igual tras 250 ms
+    IDLE_STOP_SAMPLES = 4800      # 0.6 s a 8 kHz sin datos -> se detiene
+    COMPACT_AT = 4096
+    MID_DUTY = 128 << 8
+
     def __init__(self, pwm, carrier_hz):
-        """Inicializa la cola circular de muestras y el temporizador de reproducción."""
+        """Inicializa la cola de muestras y el temporizador de reproducción."""
         self.pwm = pwm
         self.carrier_hz = carrier_hz
+        self._raw = getattr(pwm, "_pwm", None)
         self._queue = bytearray()
         self._pos = 0
         self._timer = None
+        self._rate = 8000
+        self._starved = 0
+        self._first_ms = None
         self.samples_received = 0
 
     @property
     def active(self):
-        """Indica si quedan muestras PCM pendientes por reproducir."""
-        return self._pos < len(self._queue)
+        """Indica si el intercomunicador está usando el canal de audio."""
+        return self._timer is not None or self._pos < len(self._queue)
+
+    def _irq_off(self):
+        if IS_MICROPYTHON:
+            import machine  # type: ignore
+            return machine.disable_irq()
+        return None
+
+    def _irq_on(self, state):
+        if IS_MICROPYTHON:
+            import machine  # type: ignore
+            machine.enable_irq(state)
 
     def enqueue(self, pcm, rate_hz):
-        """Encola un bloque PCM u8 y arranca el temporizador en hardware real si hace falta."""
-        pending_len = len(self._queue) - self._pos
-        if pending_len + len(pcm) > MAX_AUDIO_QUEUE_BYTES:
-            return False
-        if self._pos and self._pos >= len(self._queue):
-            self._queue = bytearray()
-            self._pos = 0
-        self._queue.extend(pcm)
+        """Encola un bloque PCM u8; la reproducción arranca con ~200 ms acumulados."""
+        state = self._irq_off()
+        try:
+            if self._pos >= self.COMPACT_AT or (self._pos and self._pos >= len(self._queue)):
+                self._queue = self._queue[self._pos:]
+                self._pos = 0
+            pending_len = len(self._queue) - self._pos
+            if pending_len + len(pcm) > MAX_AUDIO_QUEUE_BYTES:
+                return False
+            self._queue.extend(pcm)
+        finally:
+            self._irq_on(state)
         self.samples_received += len(pcm)
-        if IS_MICROPYTHON and self._timer is None:
-            import machine  # type: ignore
-
-            self.pwm.set_freq(self.carrier_hz)
-            self._timer = machine.Timer(
-                freq=int(rate_hz), mode=machine.Timer.PERIODIC, callback=self._on_sample
-            )
+        self._rate = int(rate_hz) or 8000
+        if self._first_ms is None:
+            self._first_ms = ticks_ms()
+        if len(self._queue) - self._pos >= self.PREBUFFER_SAMPLES:
+            self._start()
         return True
 
+    def service(self, now_ms):
+        """Llamado en cada tick: arranca bloques cortos que no llegaron al pre-búfer."""
+        if self._timer is None and self._first_ms is not None and self._pos < len(self._queue):
+            if ticks_diff(now_ms, self._first_ms) >= self.START_AFTER_MS:
+                self._start()
+
+    def _start(self):
+        if self._timer is not None or not IS_MICROPYTHON:
+            return
+        import machine  # type: ignore
+
+        self.pwm.set_freq(self.carrier_hz)
+        self._starved = 0
+        self._timer = machine.Timer(
+            freq=self._rate, mode=machine.Timer.PERIODIC, callback=self._on_sample
+        )
+
     def _on_sample(self, _timer):
-        """Callback periódico del temporizador: escribe la siguiente muestra de 8 bits al PWM."""
-        if self._pos < len(self._queue):
-            self.pwm.set_duty_u16(self._queue[self._pos] << 8)
+        """Callback periódico: escribe la siguiente muestra; si no hay, mantiene silencio."""
+        q = self._queue
+        if self._pos < len(q):
+            v = q[self._pos] << 8
             self._pos += 1
+            self._starved = 0
         else:
-            self.stop()
+            v = self.MID_DUTY
+            self._starved += 1
+            if self._starved >= self.IDLE_STOP_SAMPLES:
+                self.stop()
+                return
+        if self._raw is not None:
+            self._raw.duty_u16(v)
+        else:
+            self.pwm.set_duty_u16(v)
 
     def stop(self):
         """Detiene el temporizador de intercomunicador, limpia la cola y silencia el PWM."""
@@ -87,8 +143,9 @@ class IntercomAudioPlayer:
             self._timer = None
         self._queue = bytearray()
         self._pos = 0
+        self._first_ms = None
+        self._starved = 0
         self.pwm.set_duty_u16(0)
-
 
 class CentralNode(DeviceNode):
     """Nodo de la Unidad Central: clima, luz nocturna, LED RGB, botón táctil y audio."""
@@ -218,10 +275,11 @@ class CentralNode(DeviceNode):
                 self._song_idx = 0
             self._note_start_ms = now_ms
             note = self.song_notes[self._song_idx]
-        self._tone(note[0], MAX_TONE_DUTY // 2 if note[0] > 0 else 0)
+        self._tone(note[0], MAX_TONE_DUTY if note[0] > 0 else 0)
 
     def _update_audio(self, now_ms):
         """Arbitra el canal de audio único: alarma > intercomunicador > canción."""
+        self.intercom.service(now_ms)
         if self.alarm_active:
             self._update_alarm_audio(now_ms)
             return
@@ -359,7 +417,7 @@ class CentralNode(DeviceNode):
         duration_s = int(params.get("duration_s", 0))
         self._song_end_ms = now_ms + duration_s * 1000 if duration_s > 0 else None
         if not self.alarm_active and not self.intercom.active:
-            self._tone(notes[0][0], MAX_TONE_DUTY // 2)
+            self._tone(notes[0][0], MAX_TONE_DUTY)
         return True, None
 
     def _handle_audio_chunk(self, params):

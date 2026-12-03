@@ -44,6 +44,12 @@ public interface IFamilyAccountRepository
     /// </summary>
     Task<bool> RevokeSecondaryMemberAsync(Guid familyId, Guid memberUserId, CancellationToken ct);
 
+    /// <summary>
+    /// Elimina una familia completa (cascada a miembros, perfiles, invitaciones, bebés...).
+    /// Solo se usa cuando el Usuario Principal es el único miembro y ya no tiene cunas.
+    /// </summary>
+    Task<bool> DeleteFamilyAsync(Guid familyId, CancellationToken ct);
+
     #endregion
 
     #region Perfiles de cuidador (RF23)

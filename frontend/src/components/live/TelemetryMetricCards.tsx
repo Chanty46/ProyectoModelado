@@ -124,7 +124,7 @@ export function TelemetryMetricCards({
           }`}
         >
           {babyPresent && <CheckCircle2 className="h-3 w-3" aria-hidden="true" />}
-          {babyPresent ? "Presencia detectada" : `Sin presencia (≤ ${presenceThresholdKg} kg)`}
+          {babyPresent ? "Presencia detectada" : `Sin presencia (se detecta desde ${presenceThresholdKg} kg)`}
         </span>
       </div>
 

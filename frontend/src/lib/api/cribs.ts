@@ -35,6 +35,13 @@ export interface ClaimableDeviceRecord {
   fwVersion: string | null;
 }
 
+export interface UnlinkDeviceResponse {
+  deviceId: string;
+  tipo: string;
+  nuevoCodigoReclamo: string;
+  codigoExpiraEn: string;
+}
+
 export interface CribSummaryResponse {
   cuna: CribRecord;
   dispositivos: ClaimableDeviceRecord[];
@@ -108,6 +115,16 @@ export const cribsEndpoints = {
     });
   },
 
+  /**
+   * Desvincula un dispositivo (no la central) de su cuna. Devuelve un código de reclamo
+   * nuevo para volver a emparejarlo (se muestra una sola vez).
+   */
+  unlinkDevice(accessToken: string, deviceRowId: string): Promise<UnlinkDeviceResponse> {
+    return requestJson<UnlinkDeviceResponse>(`/api/devices/${deviceRowId}/unlink`, accessToken, {
+      method: "POST",
+    });
+  },
+
   /** Lista los perfiles de bebés registrados en la familia (RF28). */
   listBabies(accessToken: string): Promise<BabyRecord[]> {
     return requestJson<BabyRecord[]>("/api/babies", accessToken);
@@ -143,6 +160,13 @@ export const cribsEndpoints = {
     return requestJson<BabyRecord>(`/api/babies/${babyId}`, accessToken, {
       method: "PATCH",
       body: JSON.stringify(payload),
+    });
+  },
+
+  /** Elimina el perfil de un bebé y su historial de tomas y sueño (RF28). */
+  deleteBaby(accessToken: string, babyId: string): Promise<boolean> {
+    return requestJson<boolean>(`/api/babies/${babyId}`, accessToken, {
+      method: "DELETE",
     });
   },
 };

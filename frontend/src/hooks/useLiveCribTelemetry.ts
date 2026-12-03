@@ -122,7 +122,8 @@ export function useLiveCribTelemetry({
   // IU-01: Suscripción Supabase Realtime (< 1 s) + fallback por polling cada 2 s si no hay Supabase
   useEffect(() => {
     const sbClient = supabase;
-    const pollIntervalMs = sbClient ? 10_000 : 2_000;
+    // Maqueta: la telemetría llega cada 5 s; se consulta cada 3 s aunque haya Realtime.
+    const pollIntervalMs = sbClient ? 3_000 : 2_000;
     const pollTimer = window.setInterval(() => {
       void fetchLiveStatus();
     }, pollIntervalMs);

@@ -133,6 +133,45 @@ public sealed partial class InMemoryDeviceTelemetryRepository
     }
 
     /// <inheritdoc />
+    public Task<ClaimableDeviceRecord?> UnlinkSingleDeviceAsync(
+        Guid familyId,
+        Guid deviceRowId,
+        string newClaimHash,
+        DateTimeOffset claimExpiresAt,
+        CancellationToken ct)
+    {
+        lock (_seqLock)
+        {
+            var dev = _claimableDevices.Values.FirstOrDefault(d => d.Id == deviceRowId);
+            if (dev?.CunaId is null ||
+                !_cribs.TryGetValue(dev.CunaId.Value, out var crib) ||
+                crib.FamilyId != familyId)
+            {
+                return Task.FromResult<ClaimableDeviceRecord?>(null);
+            }
+
+            _claimableDevices[dev.DeviceId] = dev with
+            {
+                CunaId = null,
+                FamilyId = null,
+                HashToken = null,
+                Estado = "sin_dueno",
+                HashReclamo = newClaimHash,
+                ReclamoExpiraEn = claimExpiresAt,
+                ReclamoUsado = false,
+                IntentosReclamo = 0
+            };
+
+            if (_devicesByDeviceId.TryGetValue(dev.DeviceId, out var reg))
+            {
+                _devicesByDeviceId[dev.DeviceId] = reg with { HashToken = "", Estado = "sin_dueno" };
+            }
+
+            return Task.FromResult<ClaimableDeviceRecord?>(dev);
+        }
+    }
+
+    /// <inheritdoc />
     public Task<IReadOnlyList<string>> UnlinkCribAndRevokeDevicesAsync(Guid familyId, Guid cunaId, CancellationToken ct)
     {
         lock (_seqLock)
@@ -234,6 +273,31 @@ public sealed partial class InMemoryDeviceTelemetryRepository
             };
             _babies[bebeId] = updated;
             return Task.FromResult<BabyRecord?>(updated);
+        }
+    }
+
+    /// <inheritdoc />
+    public Task<bool> DeleteBabyAsync(Guid familyId, Guid bebeId, CancellationToken ct)
+    {
+        lock (_seqLock)
+        {
+            if (!_babies.TryGetValue(bebeId, out var current) || current.FamilyId != familyId)
+            {
+                return Task.FromResult(false);
+            }
+
+            _babies.TryRemove(bebeId, out _);
+            foreach (var key in _feedingSessions.Where(kv => kv.Value.BebeId == bebeId).Select(kv => kv.Key).ToList())
+            {
+                _feedingSessions.TryRemove(key, out _);
+            }
+
+            foreach (var key in _sleepSessions.Where(kv => kv.Value.BebeId == bebeId).Select(kv => kv.Key).ToList())
+            {
+                _sleepSessions.TryRemove(key, out _);
+            }
+
+            return Task.FromResult(true);
         }
     }
 

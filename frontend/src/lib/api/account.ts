@@ -201,6 +201,17 @@ export const accountEndpoints = {
     });
   },
 
+  /**
+   * Sale de la familia actual (para poder aceptar otra invitación). Requiere escribir "SALIR".
+   * Usuario Principal: solo si es el único miembro y no tiene cunas.
+   */
+  leaveFamily(accessToken: string, textoConfirmacion: string): Promise<boolean> {
+    return requestJson<boolean>("/api/family/leave", accessToken, {
+      method: "POST",
+      body: JSON.stringify({ textoConfirmacion }),
+    });
+  },
+
   /** Lista los eventos recientes de auditoría de seguridad familiar (RNF03). */
   listSecurityAudit(accessToken: string): Promise<SecurityAuditEntry[]> {
     return requestJson<SecurityAuditEntry[]>("/api/family/security-audit", accessToken);

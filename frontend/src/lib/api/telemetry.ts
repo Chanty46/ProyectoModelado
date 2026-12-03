@@ -91,6 +91,21 @@ export const telemetryEndpoints = {
     });
   },
 
+  /**
+   * Tara o calibra la báscula del colchón o del biberón desde la web.
+   * La Pico guarda el resultado en su memoria y lo usa aunque se reinicie.
+   */
+  sendScaleCommand(
+    accessToken: string,
+    cunaId: string,
+    payload: { dispositivo: "colchon" | "biberon"; accion: "tarar" | "calibrar"; pesoConocidoG?: number }
+  ): Promise<boolean> {
+    return requestJson<boolean>(`/api/cribs/${cunaId}/scale`, accessToken, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
   /** Obtiene los umbrales ambientales, de movimiento y escala de masa vigentes (RF08). */
   getCribThresholds(accessToken: string, cunaId: string): Promise<CribConfig> {
     return requestJson<CribConfig>(`/api/cribs/${cunaId}/thresholds`, accessToken);

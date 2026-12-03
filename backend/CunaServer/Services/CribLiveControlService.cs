@@ -95,7 +95,7 @@ public sealed class CribLiveControlService
             crib,
             await configTask,
             ConsolidateLatestTelemetry(telemetryList),
-            telemetryList.TakeLast(20).ToList(),
+            telemetryList.TakeLast(60).ToList(), // ~5 min de muestras con telemetría cada 5 s
             alertsList.TakeLast(20).Reverse().ToList(),
             await devicesTask,
             IsInRemovalGraceWindow(cunaId)));
@@ -164,6 +164,95 @@ public sealed class CribLiveControlService
         return updated is null
             ? ServiceResult<CribRecord>.NotFound("Cuna no encontrada.")
             : ServiceResult<CribRecord>.Ok(updated);
+    }
+
+    /// <summary>
+    /// Tara o calibra la celda HX711 del colchón o del biberón enviando un comando TCP con ACK.
+    /// El dispositivo guarda el resultado en su memoria (sobrevive a reinicios).
+    /// </summary>
+    public async Task<ServiceResult<bool>> SendScaleCommandAsync(
+        AuthenticatedIdentity identity,
+        Guid cunaId,
+        ScaleCommandRequest? request,
+        string? clientIp,
+        CancellationToken ct)
+    {
+        if (request is null)
+        {
+            return ServiceResult<bool>.BadRequest("Se requiere el cuerpo de la petición.");
+        }
+
+        var (membership, _, authError) = await AuthorizeCribAccessAsync<bool>(
+            identity,
+            cunaId,
+            "calibrar_bascula",
+            requirePrincipal: true,
+            clientIp,
+            ct);
+        if (authError is not null || membership is null)
+        {
+            return authError!;
+        }
+
+        var tipo = (request.Dispositivo ?? "").Trim().ToLowerInvariant();
+        if (tipo != DeviceTypes.Colchon && tipo != DeviceTypes.Biberon)
+        {
+            return ServiceResult<bool>.BadRequest("Solo se puede tarar o calibrar el colchón o el biberón.");
+        }
+
+        var accion = (request.Accion ?? "").Trim().ToLowerInvariant();
+        string cmd;
+        object payload;
+        if (accion == "tarar")
+        {
+            cmd = "scale_tare";
+            payload = new { };
+        }
+        else if (accion == "calibrar")
+        {
+            if (request.PesoConocidoG is not { } pesoG || double.IsNaN(pesoG) || pesoG < 1 || pesoG > 20000)
+            {
+                return ServiceResult<bool>.BadRequest("Indica el peso del objeto de referencia en gramos (1–20000).");
+            }
+
+            cmd = "scale_calibrate";
+            payload = new { known_g = Math.Round(pesoG, 1) };
+        }
+        else
+        {
+            return ServiceResult<bool>.BadRequest("Acción no válida: usa 'tarar' o 'calibrar'.");
+        }
+
+        var devices = await _deviceRepo.ListActiveDevicesForCribAsync(cunaId, ct);
+        var device = devices.FirstOrDefault(d => d.Tipo == tipo);
+        if (device is null)
+        {
+            return ServiceResult<bool>.NotFound(
+                tipo == DeviceTypes.Colchon ? "Esta cuna no tiene colchón vinculado." : "Esta cuna no tiene base de biberón vinculada.");
+        }
+
+        if (!_tcpServer.IsDeviceConnected(device.DeviceId))
+        {
+            return ServiceResult<bool>.Conflict("El dispositivo está fuera de línea. Enciéndelo y espera a que aparezca conectado.");
+        }
+
+        var ok = await _tcpServer.SendCommandAsync(device.DeviceId, cmd, payload, requireAck: true, ct: ct);
+        if (!ok)
+        {
+            return ServiceResult<bool>.Conflict(accion == "tarar"
+                ? "La báscula no respondió a la tara. Revisa los cables del HX711 y vuelve a intentar."
+                : "No se pudo calibrar: apoya el objeto de referencia sobre la celda (después de tarar) y vuelve a intentar.");
+        }
+
+        await _deviceRepo.LogCaregiverActionAsync(new CaregiverAuditLogEntry(
+            membership.FamilyId,
+            identity.UserId,
+            null,
+            accion == "tarar" ? "tara_bascula" : "calibracion_bascula",
+            JsonSerializer.Serialize(new { cuna_id = cunaId, dispositivo = tipo, peso_g = request.PesoConocidoG }),
+            DateTimeOffset.UtcNow), ct);
+
+        return ServiceResult<bool>.Ok(true);
     }
 
     public async Task<ServiceResult<CribRecord>> SetCribLightAsync(

@@ -151,6 +151,16 @@ public sealed partial class PostgrestDeviceTelemetryRepository : IDeviceTelemetr
     }
 
     /// <inheritdoc />
+    public async Task MarkDeviceDisconnectedAsync(Guid deviceRowId, CancellationToken ct)
+    {
+        // Solo si estaba en línea: no pisa estados como "revocado" o "sin_dueno".
+        await _client.PatchAsync(
+            $"dispositivos?id=eq.{deviceRowId}&estado=eq.en_linea",
+            new { estado = "desconectado" },
+            ct);
+    }
+
+    /// <inheritdoc />
     /// <remarks>Usa filtro condicional <c>ultimo_seq=lt.{seq}</c> para garantizar atomicidad anti-replay en PostgreSQL.</remarks>
     public async Task<bool> TryAdvanceSeqAsync(Guid deviceRowId, long seq, CancellationToken ct)
     {

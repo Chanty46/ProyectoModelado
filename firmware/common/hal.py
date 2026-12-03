@@ -191,21 +191,64 @@ class Hx711LoadCellAdapter:
             raw -= 0x1000000
         return raw
 
-    def tare(self, samples=10):
-        """Promedia `samples` lecturas sin carga para ajustar `offset_raw` en hardware."""
+    def read_raw_average(self, samples=10):
+        """
+        Promedio robusto de `samples` lecturas crudas (descarta el cuarto más bajo y el más alto).
+        Devuelve None si el HX711 no responde o si no es una Pico real.
+        """
         if not IS_MICROPYTHON:
-            return
-        values = [v for v in (self._read_raw() for _ in range(samples)) if v is not None]
-        if values:
-            self.offset_raw = sum(values) // len(values)
+            return None
+        values = [v for v in (self._read_raw() for _ in range(max(1, samples))) if v is not None]
+        if not values:
+            return None
+        values.sort()
+        cut = len(values) // 4
+        core = values[cut:len(values) - cut] or values
+        return sum(core) // len(core)
 
-    def read_kg(self):
-        """Devuelve la masa en kg (>= 0) o None si falla la lectura del HX711."""
+    def tare(self, samples=10):
+        """Ajusta `offset_raw` con la base vacía. Devuelve True si pudo leer el HX711."""
+        if not IS_MICROPYTHON:
+            self._mock_kg = 0.0
+            return True
+        avg = self.read_raw_average(samples)
+        if avg is None:
+            return False
+        self.offset_raw = avg
+        return True
+
+    def calibrate_known_kg(self, known_kg, samples=10):
+        """
+        Calcula `counts_per_kg` con una masa conocida apoyada sobre la celda (después de la tara).
+        Devuelve False si la masa no es válida, el HX711 no responde o casi no cambió la lectura.
+        """
+        known_kg = float(known_kg)
+        if known_kg <= 0:
+            return False
+        if not IS_MICROPYTHON:
+            return True
+        avg = self.read_raw_average(samples)
+        if avg is None:
+            return False
+        delta = avg - self.offset_raw
+        if abs(delta) < 500:
+            return False
+        self.counts_per_kg = delta / known_kg
+        return True
+
+    def read_kg(self, samples=1):
+        """
+        Devuelve la masa en kg (>= 0) o None si falla la lectura del HX711.
+        Con `samples` > 1 toma varias lecturas y usa la mediana (filtra saltos de ruido;
+        el HX711 entrega unas 10 lecturas por segundo).
+        """
         if not IS_MICROPYTHON:
             return self._mock_kg
-        raw = self._read_raw()
-        if raw is None:
+        values = [v for v in (self._read_raw() for _ in range(max(1, samples))) if v is not None]
+        if not values:
             return None
+        values.sort()
+        raw = values[len(values) // 2]
         return max(0.0, (raw - self.offset_raw) / self.counts_per_kg)
 
 
@@ -319,3 +362,61 @@ class BatteryAdcAdapter:
         volts = self._adc.read_u16() * 3.3 / 65535 * self.divider_ratio
         pct = (volts - self.v_empty) / (self.v_full - self.v_empty) * 100
         return int(_clamp(round(pct), 0, 100))
+
+
+def load_scale_calibration(cell, path):
+    """Carga tara y factor guardados desde la web (archivo JSON en la Pico). True si existían."""
+    if not IS_MICROPYTHON:
+        return False
+    try:
+        import json
+
+        with open(path) as f:
+            data = json.load(f)
+        counts = float(data["counts_per_kg"])
+        cell.offset_raw = int(data["offset_raw"])
+        if counts:
+            cell.counts_per_kg = counts
+        return True
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def save_scale_calibration(cell, path):
+    """Guarda tara y factor en la memoria de la Pico para que sobrevivan a un reinicio."""
+    if not IS_MICROPYTHON:
+        return True
+    try:
+        import json
+
+        with open(path, "w") as f:
+            json.dump({"offset_raw": cell.offset_raw, "counts_per_kg": cell.counts_per_kg}, f)
+        return True
+    except OSError:
+        return False
+
+
+def handle_scale_command(cell, cmd, params, path):
+    """
+    Comandos de báscula enviados desde la web:
+      scale_tare       -> tara con la base vacía
+      scale_calibrate  -> params {"known_g": gramos del objeto apoyado}
+    Devuelve (ok, error) o None si `cmd` no es de báscula.
+    """
+    if cmd == "scale_tare":
+        if not cell.tare(samples=10):
+            return False, "hx711_sin_lectura"
+        save_scale_calibration(cell, path)
+        return True, None
+    if cmd == "scale_calibrate":
+        try:
+            known_g = float(params.get("known_g"))
+        except (TypeError, ValueError, AttributeError):
+            return False, "params_invalidos"
+        if not 1.0 <= known_g <= 20000.0:
+            return False, "params_invalidos"
+        if not cell.calibrate_known_kg(known_g / 1000.0, samples=10):
+            return False, "sin_cambio_de_peso"
+        save_scale_calibration(cell, path)
+        return True, None
+    return None

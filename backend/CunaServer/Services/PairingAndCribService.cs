@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Security.Cryptography;
 using CunaServer.Data;
 using CunaServer.Tcp;
 
@@ -385,6 +386,172 @@ public sealed class PairingAndCribService
         return updated is null
             ? ServiceResult<BabyRecord>.NotFound("Perfil de bebé no encontrado en tu familia.")
             : ServiceResult<BabyRecord>.Ok(updated);
+    }
+
+    public async Task<ServiceResult<bool>> DeleteBabyAsync(
+        AuthenticatedIdentity identity,
+        Guid bebeId,
+        string? clientIp,
+        CancellationToken ct)
+    {
+        var (membership, forbidden) = await RequirePrincipalAsync(identity, "eliminar_bebe_rf28", clientIp, ct);
+        if (forbidden is not null || membership is null)
+        {
+            return ServiceResult<bool>.Forbidden(forbidden!);
+        }
+
+        var deleted = await _deviceRepo.DeleteBabyAsync(membership.FamilyId, bebeId, ct);
+        if (!deleted)
+        {
+            return ServiceResult<bool>.NotFound("Perfil de bebé no encontrado en tu familia.");
+        }
+
+        await _deviceRepo.LogSecurityEventAsync(new SecurityAuditEntry(
+            membership.FamilyId,
+            identity.UserId,
+            null,
+            "eliminacion_bebe_rf28",
+            clientIp,
+            $"bebe_id={bebeId}",
+            DateTimeOffset.UtcNow), ct);
+
+        return ServiceResult<bool>.Ok(true);
+    }
+
+    /// <summary>
+    /// Desvincula un solo dispositivo (no la central) de su cuna: revoca su token, cierra su conexión TCP
+    /// y genera un código de reclamo nuevo para volver a emparejarlo sin usar el editor SQL.
+    /// </summary>
+    public async Task<ServiceResult<UnlinkDeviceResponse>> UnlinkDeviceAsync(
+        AuthenticatedIdentity identity,
+        Guid deviceRowId,
+        string? clientIp,
+        CancellationToken ct)
+    {
+        var (membership, forbidden) = await RequirePrincipalAsync(identity, "desvincular_dispositivo", clientIp, ct);
+        if (forbidden is not null || membership is null)
+        {
+            return ServiceResult<UnlinkDeviceResponse>.Forbidden(forbidden!);
+        }
+
+        // La central sostiene la cuna: para quitarla se usa "Desvincular cuna" (RF27).
+        var cribs = await _deviceRepo.ListCribsByFamilyAsync(membership.FamilyId, ct);
+        foreach (var crib in cribs)
+        {
+            var devices = await _deviceRepo.ListDevicesByCribAsync(crib.Id, ct);
+            var target = devices.FirstOrDefault(d => d.Id == deviceRowId);
+            if (target is not null && target.Tipo == DeviceTypes.Central)
+            {
+                return ServiceResult<UnlinkDeviceResponse>.BadRequest(
+                    "La Unidad Central no se desvincula sola: usa \"Desvincular cuna\" para quitar la cuna completa.");
+            }
+        }
+
+        var newCode = GenerateClaimCode();
+        var expiresAt = DateTimeOffset.UtcNow.AddHours(24);
+        var unlinked = await _deviceRepo.UnlinkSingleDeviceAsync(
+            membership.FamilyId,
+            deviceRowId,
+            CryptoTokenHelper.ComputeSha256Hex(newCode),
+            expiresAt,
+            ct);
+        if (unlinked is null)
+        {
+            return ServiceResult<UnlinkDeviceResponse>.NotFound("Dispositivo no encontrado en las cunas de tu familia.");
+        }
+
+        _tcpServer.DisconnectDevice(unlinked.DeviceId);
+
+        await _deviceRepo.LogSecurityEventAsync(new SecurityAuditEntry(
+            membership.FamilyId,
+            identity.UserId,
+            unlinked.Id,
+            "desvinculacion_dispositivo",
+            clientIp,
+            $"device_id={unlinked.DeviceId}",
+            DateTimeOffset.UtcNow), ct);
+
+        return ServiceResult<UnlinkDeviceResponse>.Ok(
+            new UnlinkDeviceResponse(unlinked.DeviceId, unlinked.Tipo, newCode, expiresAt));
+    }
+
+    /// <summary>
+    /// Permite salir de la familia actual para poder aceptar otra invitación.
+    /// Usuario Secundario: sale directamente. Usuario Principal: solo si es el único miembro
+    /// y ya no tiene cunas; en ese caso se elimina su familia (vacía).
+    /// </summary>
+    public async Task<ServiceResult<bool>> LeaveFamilyAsync(
+        AuthenticatedIdentity identity,
+        LeaveFamilyRequest? request,
+        string? clientIp,
+        CancellationToken ct)
+    {
+        if (request is null ||
+            !string.Equals((request.TextoConfirmacion ?? "").Trim(), "SALIR", StringComparison.OrdinalIgnoreCase))
+        {
+            return ServiceResult<bool>.BadRequest("Para salir de la familia escribe 'SALIR' como confirmación.");
+        }
+
+        var membership = await _accountRepo.GetUserMembershipAsync(identity.UserId, ct);
+        if (membership is null)
+        {
+            return ServiceResult<bool>.NotFound("No perteneces a ninguna familia.");
+        }
+
+        if (membership.Rol == UserRoles.Secundario)
+        {
+            var left = await _accountRepo.RevokeSecondaryMemberAsync(membership.FamilyId, identity.UserId, ct);
+            if (!left)
+            {
+                return ServiceResult<bool>.NotFound("No se encontró tu membresía en la familia.");
+            }
+        }
+        else
+        {
+            var members = await _accountRepo.ListFamilyMembersAsync(membership.FamilyId, ct);
+            if (members.Any(m => m.Id != identity.UserId))
+            {
+                return ServiceResult<bool>.Conflict(
+                    "Eres el Usuario Principal y hay otros miembros: primero revoca a los demás miembros.");
+            }
+
+            var cribs = await _deviceRepo.ListCribsByFamilyAsync(membership.FamilyId, ct);
+            if (cribs.Count > 0)
+            {
+                return ServiceResult<bool>.Conflict(
+                    "Tu familia todavía tiene cunas: desvincúlalas primero (Monitoreo → Desvincular cuna).");
+            }
+
+            var deleted = await _accountRepo.DeleteFamilyAsync(membership.FamilyId, ct);
+            if (!deleted)
+            {
+                return ServiceResult<bool>.NotFound("No se encontró la familia.");
+            }
+        }
+
+        await _accountRepo.LogSecurityEventAsync(new SecurityAuditEntry(
+            null,
+            identity.UserId,
+            null,
+            "salida_familia",
+            clientIp,
+            $"family_id={membership.FamilyId};rol={membership.Rol}",
+            DateTimeOffset.UtcNow), ct);
+
+        return ServiceResult<bool>.Ok(true);
+    }
+
+    /// <summary>Código de reclamo aleatorio "XXXXX-XXXXX" sin caracteres ambiguos (0/O, 1/I).</summary>
+    private static string GenerateClaimCode()
+    {
+        const string alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        Span<char> chars = stackalloc char[11];
+        for (var i = 0; i < chars.Length; i++)
+        {
+            chars[i] = i == 5 ? '-' : alphabet[RandomNumberGenerator.GetInt32(alphabet.Length)];
+        }
+
+        return new string(chars);
     }
 
     private async Task<string?> ValidateBabyRequestAsync(Guid familyId, UpsertBabyRequest? request, CancellationToken ct)

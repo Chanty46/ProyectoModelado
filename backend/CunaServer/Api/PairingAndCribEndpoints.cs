@@ -69,6 +69,30 @@ public static class PairingAndCribEndpoints
                 (identity, ip) => service.UnlinkCribAsync(identity, cunaId, request, ip, ct),
                 ct));
 
+        group.MapPost("/devices/{deviceRowId:guid}/unlink", (
+            Guid deviceRowId,
+            HttpContext http,
+            IJwtTokenValidator jwtValidator,
+            PairingAndCribService service,
+            CancellationToken ct) =>
+            EndpointHelpers.ExecuteServiceAsync(
+                http,
+                jwtValidator,
+                (identity, ip) => service.UnlinkDeviceAsync(identity, deviceRowId, ip, ct),
+                ct));
+
+        group.MapPost("/family/leave", (
+            HttpContext http,
+            LeaveFamilyRequest request,
+            IJwtTokenValidator jwtValidator,
+            PairingAndCribService service,
+            CancellationToken ct) =>
+            EndpointHelpers.ExecuteServiceAsync(
+                http,
+                jwtValidator,
+                (identity, ip) => service.LeaveFamilyAsync(identity, request, ip, ct),
+                ct));
+
         group.MapGet("/babies", (
             HttpContext http,
             IJwtTokenValidator jwtValidator,
@@ -103,6 +127,18 @@ public static class PairingAndCribEndpoints
                 http,
                 jwtValidator,
                 (identity, ip) => service.UpdateBabyAsync(identity, bebeId, request, ip, ct),
+                ct));
+
+        group.MapDelete("/babies/{bebeId:guid}", (
+            Guid bebeId,
+            HttpContext http,
+            IJwtTokenValidator jwtValidator,
+            PairingAndCribService service,
+            CancellationToken ct) =>
+            EndpointHelpers.ExecuteServiceAsync(
+                http,
+                jwtValidator,
+                (identity, ip) => service.DeleteBabyAsync(identity, bebeId, ip, ct),
                 ct));
 
         return endpoints;

@@ -21,6 +21,12 @@ public sealed class DeviceTcpServerOptions
     public TimeSpan HelloTimeout { get; set; } = TimeSpan.FromSeconds(5);
 
     public TimeSpan AckTimeout { get; set; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// Si un dispositivo autenticado no envía nada en este tiempo (heartbeat cada 15 s), se cierra
+    /// su sesión y se marca desconectado. Detecta Picos desenchufadas, que no cierran el socket.
+    /// </summary>
+    public TimeSpan IdleTimeout { get; set; } = TimeSpan.FromSeconds(45);
     public TimeSpan IpBlockDuration { get; set; } = TimeSpan.FromMinutes(2);
     public int MaxFailedHelloAttempts { get; set; } = 3;
 }
@@ -217,12 +223,25 @@ public sealed class DeviceTcpServer : BackgroundService
             }
             finally
             {
+                session.Close();
                 if (authenticatedDevice is not null)
                 {
                     _activeSessions.TryRemove(
                         new KeyValuePair<string, ConnectedDeviceSession>(authenticatedDevice.DeviceId, session));
+
+                    // Si no se reconectó con otra sesión, mostrarlo como desconectado en la web.
+                    if (!_activeSessions.ContainsKey(authenticatedDevice.DeviceId))
+                    {
+                        try
+                        {
+                            await _repository.MarkDeviceDisconnectedAsync(authenticatedDevice.Id, CancellationToken.None);
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger.LogWarning(ex, "No se pudo marcar {DeviceId} como desconectado.", authenticatedDevice.DeviceId);
+                        }
+                    }
                 }
-                session.Close();
             }
         }
     }
@@ -441,7 +460,26 @@ public sealed class DeviceTcpServer : BackgroundService
     {
         while (!ct.IsCancellationRequested)
         {
-            var (rawLine, exceeded, eos) = await lineReader.ReadLineAsync(ct);
+            string? rawLine;
+            bool exceeded;
+            bool eos;
+            using (var idleCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            {
+                idleCts.CancelAfter(_options.IdleTimeout);
+                try
+                {
+                    (rawLine, exceeded, eos) = await lineReader.ReadLineAsync(idleCts.Token);
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    _logger.LogInformation(
+                        "Dispositivo {DeviceId} sin datos por {Seconds} s: se cierra la sesión.",
+                        device.DeviceId,
+                        (int)_options.IdleTimeout.TotalSeconds);
+                    break;
+                }
+            }
+
             if (eos)
             {
                 break;

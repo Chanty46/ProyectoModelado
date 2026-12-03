@@ -16,7 +16,8 @@ interface TelemetryTrendChartProps {
 }
 
 /**
- * Gráfica lineal en tiempo real de temperatura, humedad e índice de movimiento (Recharts).
+ * Gráfica lineal en tiempo real de temperatura, humedad, masa del colchón e índice de movimiento (Recharts).
+ * Eje izquierdo: °C y %. Eje derecho: kg (masa) y kg/min (movimiento).
  */
 export function TelemetryTrendChart({ samples }: TelemetryTrendChartProps) {
   const chartData = samples.map((t) => ({
@@ -27,6 +28,7 @@ export function TelemetryTrendChart({ samples }: TelemetryTrendChartProps) {
     }),
     tempC: t.tempC,
     humedad: t.humedad,
+    masa: t.masaKg,
     movimiento: t.indiceMovimiento,
   }));
 
@@ -34,7 +36,7 @@ export function TelemetryTrendChart({ samples }: TelemetryTrendChartProps) {
     <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm space-y-2.5">
       <div className="flex items-center justify-between gap-2">
         <h4 className="text-xs font-semibold text-slate-900">
-          Tendencia de Microclima y Movimiento (Tiempo Real)
+          Tendencia de Microclima, Peso y Movimiento (Tiempo Real)
         </h4>
         <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600 tabular-nums">
           {chartData.length} muestras
@@ -95,7 +97,17 @@ export function TelemetryTrendChart({ samples }: TelemetryTrendChartProps) {
                 stroke="#d97706"
                 strokeWidth={2}
                 connectNulls
-                name="Mov (kg/m)"
+                name="Movimiento (kg/min)"
+                dot={false}
+              />
+              <Line
+                yAxisId="mov"
+                type="monotone"
+                dataKey="masa"
+                stroke="#4f46e5"
+                strokeWidth={2}
+                connectNulls
+                name="Peso colchón (kg)"
                 dot={false}
               />
             </LineChart>

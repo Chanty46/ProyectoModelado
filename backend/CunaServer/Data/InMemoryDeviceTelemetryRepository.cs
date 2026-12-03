@@ -224,6 +224,26 @@ public sealed partial class InMemoryDeviceTelemetryRepository : IDeviceTelemetry
     }
 
     /// <inheritdoc />
+    public Task MarkDeviceDisconnectedAsync(Guid deviceRowId, CancellationToken ct)
+    {
+        lock (_seqLock)
+        {
+            if (_deviceIdByRowId.TryGetValue(deviceRowId, out var devId) &&
+                _devicesByDeviceId.TryGetValue(devId, out var entry) &&
+                entry.Estado == "en_linea")
+            {
+                _devicesByDeviceId[devId] = entry with { Estado = "desconectado" };
+                if (_claimableDevices.TryGetValue(devId, out var claimable) && claimable.Estado == "en_linea")
+                {
+                    _claimableDevices[devId] = claimable with { Estado = "desconectado" };
+                }
+            }
+        }
+
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
     public Task RecordHeartbeatAsync(
         Guid deviceRowId,
         Guid cunaId,

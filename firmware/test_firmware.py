@@ -119,12 +119,25 @@ class FirmwareMicroPythonM9Tests(unittest.TestCase):
             node.tick()
         self.assertTrue(node._was_present)
 
-        # 2. Retiro súbito a 0.05 kg en el siguiente tick (200 ms <= 1.0 s)
+        # 2. Retiro súbito a 0.05 kg: debe detectarse en <= 1.0 s (5 ticks de 200 ms).
+        #    Con el filtro de mediana de 3 se detecta en el 2.º tick (400 ms).
         node.load_cell.inject_mock_kg(0.05)
-        node.tick()
+        for _ in range(4):
+            node.tick()
         removals = [e for e in node.buffer.pending() if e["d"].get("kind") == "removal"]
         self.assertEqual(len(removals), 1)
         self.assertFalse(node._was_present)
+
+        # 2b. Retiro LENTO (bajando de a poco durante 3 s) también debe alarmar
+        slow = ColchonNode(mass_scale=0.2)
+        slow.load_cell.inject_mock_kg(0.65)
+        for _ in range(5):
+            slow.tick()
+        for kg in (0.55, 0.45, 0.35, 0.28, 0.22, 0.17, 0.12, 0.08, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05):
+            slow.load_cell.inject_mock_kg(kg)
+            slow.tick()
+        slow_removals = [e for e in slow.buffer.pending() if e["d"].get("kind") == "removal"]
+        self.assertEqual(len(slow_removals), 1)
 
         # 3. Movimiento sostenido durante 30 s (150 ticks a 5 Hz)
         node.load_cell.inject_mock_kg(0.60)
@@ -185,6 +198,14 @@ class FirmwareMicroPythonM9Tests(unittest.TestCase):
         low_bat = [e for e in juguete.buffer.pending() if e["d"].get("kind") == "battery_low"]
         self.assertEqual(len(low_bat), 1)
         self.assertEqual(low_bat[0]["d"]["battery_pct"], 8)
+
+    def test_05b_scale_tare_and_calibrate_commands_from_web(self):
+        for node in (ColchonNode(), BiberonNode()):
+            self.assertEqual(node.handle_command("scale_tare", {}), (True, None))
+            self.assertEqual(node.handle_command("scale_calibrate", {"known_g": 500}), (True, None))
+            self.assertEqual(node.handle_command("scale_calibrate", {"known_g": "x"}), (False, "params_invalidos"))
+            self.assertEqual(node.handle_command("scale_calibrate", {"known_g": 0}), (False, "params_invalidos"))
+            self.assertEqual(node.handle_command("otro", {}), (False, "unknown_cmd"))
 
     def test_06_tcp_drain_with_server_ack(self):
         """Simula sesión TCP local donde el nodo vacía telemetría y recibe confirmaciones `ack`."""

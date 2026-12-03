@@ -85,7 +85,13 @@ export function CribAndDeviceManager({
 
         {activeCribSummary && (
           <div className="space-y-4">
-            <DeviceNodeGrid devices={activeCribSummary.dispositivos} />
+            <DeviceNodeGrid
+              devices={activeCribSummary.dispositivos}
+              accessToken={accessToken}
+              isPrincipal={isPrincipal}
+              onDataChanged={loadData}
+              onError={onError}
+            />
 
             {/* M5: Panel reactivo de Cuna en Vivo (< 1 s, IU-01, RF04–RF09, RF20, RF29) */}
             <LiveCribPanel

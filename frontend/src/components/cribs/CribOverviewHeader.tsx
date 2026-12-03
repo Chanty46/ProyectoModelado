@@ -44,9 +44,7 @@ export function CribOverviewHeader({
       setRenameValue("");
       await onDataChanged();
     } catch (err) {
-      if (err instanceof ApiError) {
-        onError(err.message);
-      }
+      onError(err instanceof ApiError ? err.message : "No se pudo conectar con el servidor.");
     } finally {
       setIsRenaming(false);
     }
@@ -62,9 +60,7 @@ export function CribOverviewHeader({
       setUnlinkConfirmText("");
       await onDataChanged();
     } catch (err) {
-      if (err instanceof ApiError) {
-        onError(err.message);
-      }
+      onError(err instanceof ApiError ? err.message : "No se pudo conectar con el servidor.");
     } finally {
       setIsUnlinking(false);
     }

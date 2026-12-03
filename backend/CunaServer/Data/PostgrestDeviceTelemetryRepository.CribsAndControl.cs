@@ -174,6 +174,49 @@ public sealed partial class PostgrestDeviceTelemetryRepository
     }
 
     /// <inheritdoc />
+    public async Task<ClaimableDeviceRecord?> UnlinkSingleDeviceAsync(
+        Guid familyId,
+        Guid deviceRowId,
+        string newClaimHash,
+        DateTimeOffset claimExpiresAt,
+        CancellationToken ct)
+    {
+        var row = await _client.GetFirstOrDefaultAsync<ClaimableDeviceRowDto>(
+            $"dispositivos?id=eq.{deviceRowId}&select=id,device_id,cuna_id,tipo,hash_reclamo,reclamo_expira_en,reclamo_usado,intentos_reclamo,hash_token,estado,bateria_pct,fw_version&limit=1",
+            ct);
+        if (row?.CunaId is null)
+        {
+            return null;
+        }
+
+        var crib = await GetCribByIdAsync(row.CunaId.Value, ct);
+        if (crib is null || crib.FamilyId != familyId)
+        {
+            return null;
+        }
+
+        await _client.PatchAsync(
+            $"dispositivos?id=eq.{deviceRowId}&cuna_id=eq.{crib.Id}",
+            new
+            {
+                cuna_id = (Guid?)null,
+                hash_token = (string?)null,
+                estado = "sin_dueno",
+                hash_reclamo = newClaimHash,
+                reclamo_expira_en = claimExpiresAt,
+                reclamo_usado = false,
+                intentos_reclamo = 0
+            },
+            ct,
+            includeNulls: true);
+
+        // Comandos pendientes del móvil para ese dispositivo ya no aplican
+        await _client.DeleteAsync($"comandos?cuna_id=eq.{crib.Id}&estado=eq.pendiente", ct);
+
+        return MapClaimableDevice(row, familyId);
+    }
+
+    /// <inheritdoc />
     public async Task<IReadOnlyList<BabyRecord>> ListBabiesByFamilyAsync(Guid familyId, CancellationToken ct)
     {
         var rows = await _client.GetListAsync<BabyDto>(
@@ -227,6 +270,16 @@ public sealed partial class PostgrestDeviceTelemetryRepository
             ct,
             includeNulls: true);
         return dto?.ToModel();
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> DeleteBabyAsync(Guid familyId, Guid bebeId, CancellationToken ct)
+    {
+        // El filtro por family_id garantiza que nunca se borre un bebé de otra familia.
+        var deleted = await _client.DeleteAndReadListAsync<BabyDto>(
+            $"bebes?id=eq.{bebeId}&family_id=eq.{familyId}",
+            ct);
+        return deleted.Count > 0;
     }
 
     #endregion

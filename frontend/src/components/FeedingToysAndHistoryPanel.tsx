@@ -128,6 +128,7 @@ export function FeedingToysAndHistoryPanel({
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <FeedingSessionCard
           accessToken={accessToken}
+          cunaId={cunaId}
           bebeId={bebeId}
           activeProfileId={activeProfileId}
           initialMassG={initialMassG}

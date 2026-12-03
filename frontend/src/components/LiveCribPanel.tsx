@@ -7,6 +7,7 @@ import { NightLightControlCard } from "./live/NightLightControlCard";
 import { ThresholdsConfigCard } from "./live/ThresholdsConfigCard";
 import { TelemetryTrendChart } from "./live/TelemetryTrendChart";
 import { RecentAlertsList } from "./live/RecentAlertsList";
+import { ScaleCalibrationCard } from "./live/ScaleCalibrationCard";
 
 interface LiveCribPanelProps {
   accessToken: string;
@@ -57,11 +58,13 @@ export function LiveCribPanel({
   }
 
   const latest = live.ultimaTelemetria;
-  const presenceThresholdKg = Number((1.0 * live.umbrales.escalaMasa).toFixed(2));
+  // Igual que el firmware del colchón: el bebé cuenta como "presente" desde 2.5 x escala de masa
+  // (por debajo de eso el retiro no puede activar la alarma).
+  const presenceThresholdKg = Number((2.5 * live.umbrales.escalaMasa).toFixed(2));
   const babyPresent =
     latest?.masaKg !== null &&
     latest?.masaKg !== undefined &&
-    latest.masaKg > presenceThresholdKg;
+    latest.masaKg >= presenceThresholdKg;
 
   return (
     <div className="space-y-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
@@ -104,6 +107,16 @@ export function LiveCribPanel({
         <TelemetryTrendChart samples={live.telemetriaReciente} />
         <RecentAlertsList alerts={live.alertasRecientes} />
       </div>
+
+      {canManagePrincipalActions(userRole) && (
+        <ScaleCalibrationCard
+          accessToken={accessToken}
+          cunaId={cunaId}
+          masaColchonKg={latest?.masaKg}
+          masaBiberonG={latest?.masaBiberonG}
+          onError={onError}
+        />
+      )}
     </div>
   );
 }

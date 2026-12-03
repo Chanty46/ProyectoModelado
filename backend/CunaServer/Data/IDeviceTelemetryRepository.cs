@@ -29,6 +29,12 @@ public interface IDeviceTelemetryRepository
     Task RecordHeartbeatAsync(Guid deviceRowId, Guid cunaId, string deviceType, int? batteryPct, string? fwVersion, DateTimeOffset now, CancellationToken ct);
 
     /// <summary>
+    /// Marca un dispositivo como desconectado cuando se cierra su sesión TCP
+    /// (cable desconectado, Pico apagada o sin datos por más del tiempo de inactividad).
+    /// </summary>
+    Task MarkDeviceDisconnectedAsync(Guid deviceRowId, CancellationToken ct);
+
+    /// <summary>
     /// Avanza de forma atómica y monotónica el contador <c>ultimo_seq</c> para prevenir ataques de repetición (anti-replay).
     /// </summary>
     Task<bool> TryAdvanceSeqAsync(Guid deviceRowId, long seq, CancellationToken ct);
@@ -123,6 +129,18 @@ public interface IDeviceTelemetryRepository
     Task<IReadOnlyList<string>> UnlinkCribAndRevokeDevicesAsync(Guid familyId, Guid cunaId, CancellationToken ct);
 
     /// <summary>
+    /// Desvincula UN dispositivo de su cuna (solo si la cuna es de la familia): borra su token,
+    /// lo deja "sin_dueno" y le asigna un código de reclamo nuevo (hash, caducidad, 0 intentos)
+    /// para poder emparejarlo otra vez. Devuelve el dispositivo como estaba, o null si no es de la familia.
+    /// </summary>
+    Task<ClaimableDeviceRecord?> UnlinkSingleDeviceAsync(
+        Guid familyId,
+        Guid deviceRowId,
+        string newClaimHash,
+        DateTimeOffset claimExpiresAt,
+        CancellationToken ct);
+
+    /// <summary>
     /// Lista los bebés registrados en una familia.
     /// </summary>
     Task<IReadOnlyList<BabyRecord>> ListBabiesByFamilyAsync(Guid familyId, CancellationToken ct);
@@ -136,6 +154,13 @@ public interface IDeviceTelemetryRepository
     /// Actualiza los datos de un bebé verificando que pertenezca a la familia indicada.
     /// </summary>
     Task<BabyRecord?> UpdateBabyAsync(Guid familyId, Guid bebeId, Guid cunaId, string nombre, DateOnly fechaNacimiento, string? notas, CancellationToken ct);
+
+    /// <summary>
+    /// Elimina el perfil de un bebé solo si pertenece a la familia indicada.
+    /// Sus sesiones de alimentación y sueño se borran en cascada (FK ON DELETE CASCADE).
+    /// Devuelve <c>false</c> si el bebé no existe o es de otra familia.
+    /// </summary>
+    Task<bool> DeleteBabyAsync(Guid familyId, Guid bebeId, CancellationToken ct);
 
     #endregion
 

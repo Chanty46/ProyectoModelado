@@ -154,6 +154,16 @@ public class PairingAndCribEndpointsTests
         Assert.Single(babiesAfterUnlink);
         Assert.Equal("Bebé Sofía Soto", babiesAfterUnlink[0].Nombre);
         Assert.Null(babiesAfterUnlink[0].CunaId);
+
+        // RF28: eliminar el perfil del bebé
+        var deleteBabyResp = await client.DeleteAsync($"/api/babies/{babiesAfterUnlink[0].Id}");
+        Assert.Equal(HttpStatusCode.OK, deleteBabyResp.StatusCode);
+        var babiesAfterDelete = await client.GetFromJsonAsync<IReadOnlyList<BabyRecord>>("/api/babies");
+        Assert.NotNull(babiesAfterDelete);
+        Assert.Empty(babiesAfterDelete);
+
+        var deleteAgainResp = await client.DeleteAsync($"/api/babies/{babiesAfterUnlink[0].Id}");
+        Assert.Equal(HttpStatusCode.NotFound, deleteAgainResp.StatusCode);
     }
 
     [Fact]

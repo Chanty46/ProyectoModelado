@@ -28,6 +28,7 @@ export type {
   CribSummaryResponse,
   OpenPairingWindowResponse,
   ClaimDeviceResponse,
+  UnlinkDeviceResponse,
 } from "./api/cribs";
 
 export type {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Check, Copy, Link2, Plus, Trash2, Users } from "lucide-react";
+import { Check, Copy, Link2, LogOut, Plus, Trash2, Users } from "lucide-react";
 import {
   accountApi,
   ApiError,
@@ -33,6 +33,25 @@ export function FamilyAdminPanel({
   const [newProfileAvatar, setNewProfileAvatar] = useState("F1");
   const [invitationResult, setInvitationResult] = useState<CreateInvitationResponse | null>(null);
   const [copiedInvite, setCopiedInvite] = useState(false);
+  const [showLeave, setShowLeave] = useState(false);
+  const [leaveText, setLeaveText] = useState("");
+  const [isLeaving, setIsLeaving] = useState(false);
+
+  async function handleLeaveFamily(e: FormEvent) {
+    e.preventDefault();
+    onError(null);
+    setIsLeaving(true);
+    try {
+      await accountApi.leaveFamily(accessToken, leaveText.trim());
+      setShowLeave(false);
+      setLeaveText("");
+      await onRefreshAccount(accessToken);
+    } catch (err) {
+      onError(err instanceof ApiError ? err.message : "No se pudo conectar con el servidor.");
+    } finally {
+      setIsLeaving(false);
+    }
+  }
 
   const [confirmRevokeMember, setConfirmRevokeMember] = useState<{
     id: string;
@@ -277,6 +296,12 @@ export function FamilyAdminPanel({
                       )}
                     </button>
                   </div>
+                  <p className="text-[11px] text-slate-600">
+                    Para probarlo en esta misma laptop: abre una <strong>ventana privada</strong> (Ctrl+Shift+N),
+                    pega el enlace y entra o regístrate con <strong>otro correo</strong>. Si lo abres con tu sesión actual
+                    dirá que ya perteneces a una familia. El enlace usa <code>localhost</code>, así que solo funciona en
+                    el equipo donde corre la web.
+                  </p>
                 </div>
               )}
             </div>
@@ -318,6 +343,54 @@ export function FamilyAdminPanel({
           onRefresh={() => void loadSecurityAudit()}
         />
       )}
+
+      <section className="rounded-2xl border border-red-200 bg-white p-5 shadow-sm space-y-3">
+        <div className="flex items-center gap-2">
+          <LogOut className="h-4 w-4 text-red-600" aria-hidden="true" />
+          <h3 className="text-sm font-semibold text-slate-900">Salir de esta familia</h3>
+        </div>
+        <p className="text-xs text-slate-600">
+          {isPrincipal
+            ? "Como Usuario Principal solo puedes salir si eres el único miembro y ya desvinculaste todas las cunas. Tu familia (vacía) se eliminará."
+            : "Dejarás de ver las cunas de esta familia. Luego podrás aceptar la invitación de otra familia o crear una nueva."}
+        </p>
+        {!showLeave ? (
+          <button
+            type="button"
+            onClick={() => setShowLeave(true)}
+            className="rounded-lg border border-red-300 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50"
+          >
+            Salir de la familia
+          </button>
+        ) : (
+          <form onSubmit={(e) => void handleLeaveFamily(e)} className="flex flex-wrap items-center gap-2">
+            <label htmlFor="leave-family-confirm" className="text-xs text-slate-700">
+              Escribe <code className="font-mono font-bold">SALIR</code>:
+            </label>
+            <input
+              id="leave-family-confirm"
+              type="text"
+              value={leaveText}
+              onChange={(e) => setLeaveText(e.target.value)}
+              className="w-28 rounded-lg border border-slate-300 px-2 py-1 text-xs"
+            />
+            <button
+              type="submit"
+              disabled={leaveText.trim().toUpperCase() !== "SALIR" || isLeaving}
+              className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
+            >
+              {isLeaving ? "Saliendo..." : "Confirmar salida"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowLeave(false)}
+              className="rounded-lg px-2 py-1.5 text-xs text-slate-600 hover:bg-slate-100"
+            >
+              Cancelar
+            </button>
+          </form>
+        )}
+      </section>
 
       <RevokeMemberDialog
         member={confirmRevokeMember}
